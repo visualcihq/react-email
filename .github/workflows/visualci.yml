@@ -1,0 +1,54 @@
+name: VisualCI
+
+# Renders every demo email template with this commit's code, screenshots each
+# one at desktop and mobile widths and sends them to VisualCI, which shows the
+# templates a pull request changes for review.
+on:
+  push:
+    branches: [canary]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visualci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emails:
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.2-noble
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Build react-email
+        run: pnpm turbo run build --filter=react-email...
+      - name: Render the demo templates
+        working-directory: apps/demo
+        run: |
+          "$GITHUB_WORKSPACE/node_modules/.bin/tsx" ../../scripts/visualci/render.mjs emails "$GITHUB_WORKSPACE/visualci-html"
+          cp -r emails/static "$GITHUB_WORKSPACE/visualci-html/static"
+      - name: Screenshot the emails
+        run: |
+          mkdir -p /tmp/pw && cp scripts/visualci/shoot.mjs /tmp/pw/
+          cd /tmp/pw && npm init -y >/dev/null && npm i --no-audit --no-fund playwright@1.65.2 >/dev/null
+          node /tmp/pw/shoot.mjs "$GITHUB_WORKSPACE/visualci-html" "$GITHUB_WORKSPACE/visualci-out"
+        env:
+          HOME: /root
+      - uses: DocSpring/visualci/clients/github-action@v0.2.33
+        with:
+          token: ${{ secrets.VISUALCI_TOKEN }}
+          upload: visualci-out
